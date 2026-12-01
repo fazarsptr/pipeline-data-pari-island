@@ -1,55 +1,72 @@
+import sys
 from pyspark.sql import SparkSession
 
-# Inisialisasi SparkSession
-spark = SparkSession.builder \
-    .appName("Join PostgreSQL dengan Master CSV") \
-    .getOrCreate()
+from db_config import ConfigurationError, load_jdbc_config
+from input_validation import InputValidationError, validate_csv_input
 
-# Detail koneksi PostgreSQL
-jdbc_url = "jdbc:postgresql://172.21.57.199:5432/pentaho_db"
-jdbc_properties = {
-    "user": "postgres",
-    "password": "fazars666",
-    "driver": "org.postgresql.Driver"
-}
 
-# Load main table dari PostgreSQL
-main_table = spark.read.format("jdbc").options(
-    url=jdbc_url,
-    dbtable="reservasi_wisata",
-    **jdbc_properties
-).load()
+def main():
+    master_csv_path = "/home/hadoop/data/master_profil_wisatawan.csv"
+    try:
+        validated_csv = validate_csv_input(
+            master_csv_path,
+            required_columns=("id_wisatawan",),
+        )
+        jdbc_url, jdbc_properties = load_jdbc_config()
+    except InputValidationError as exc:
+        print(f"Input validation error: {exc}", file=sys.stderr)
+        sys.exit(1)
+    except ConfigurationError as exc:
+        print(f"Configuration error: {exc}", file=sys.stderr)
+        sys.exit(1)
 
-# Load master table dari file CSV
-master_table = spark.read.csv(
-    "/home/hadoop/data/master_profil_wisatawan.csv",
-    header=True,
-    inferSchema=True
-)
+    # Inisialisasi SparkSession
+    spark = SparkSession.builder \
+        .appName("Join PostgreSQL dengan Master CSV") \
+        .getOrCreate()
 
-# Tampilkan schema untuk validasi
-print("Schema Main Table:")
-main_table.printSchema()
+    try:
+        # Load main table dari PostgreSQL
+        main_table = spark.read.format("jdbc").options(
+            url=jdbc_url,
+            dbtable="reservasi_wisata",
+            **jdbc_properties
+        ).load()
 
-print("Schema Master Table:")
-master_table.printSchema()
+        # Load master table dari file CSV
+        master_table = spark.read.csv(
+            str(validated_csv),
+            header=True,
+            inferSchema=True
+        )
 
-# Join kedua tabel menggunakan kolom kunci
-joined_table = main_table.join(master_table, on="id_wisatawan", how="inner")
+        # Tampilkan schema untuk validasi
+        print("Schema Main Table:")
+        main_table.printSchema()
 
-# Tampilkan hasil join untuk validasi
-print("Hasil Join:")
-joined_table.show(10)
+        print("Schema Master Table:")
+        master_table.printSchema()
 
-# Simpan hasil join ke PostgreSQL
-joined_table.write.format("jdbc").options(
-    url=jdbc_url,
-    dbtable="reservasi_wisata_semi",
-    **jdbc_properties
-).mode("overwrite").save()
+        # Join kedua tabel menggunakan kolom kunci
+        joined_table = main_table.join(master_table, on="id_wisatawan", how="inner")
 
-print("Hasil join telah disimpan ke tabel 'reservasi_wisata_resmi' di PostgreSQL.")
+        # Tampilkan hasil join untuk validasi
+        print("Hasil Join:")
+        joined_table.show(10)
 
-# Menghentikan SparkSession
-spark.stop()
+        # Simpan hasil join ke PostgreSQL
+        joined_table.write.format("jdbc").options(
+            url=jdbc_url,
+            dbtable="reservasi_wisata_semi",
+            **jdbc_properties
+        ).mode("overwrite").save()
+
+        print("Hasil join telah disimpan ke tabel 'reservasi_wisata_resmi' di PostgreSQL.")
+    finally:
+        # Menghentikan SparkSession
+        spark.stop()
+
+
+if __name__ == "__main__":
+    main()
 
